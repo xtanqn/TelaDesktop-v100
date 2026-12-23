@@ -1,3 +1,5 @@
+> 🌐 语言 / Language: **简体中文** ([README.md](README.md)) · [English](README.en.md)
+
 # TelaDesktop-v100（非官方 V100 分支）
 
 > 本项目是 [mailzwj/TelaDesktop](https://github.com/mailzwj/TelaDesktop) 的 **V100 sm70 定制分支**（应用版本 `0.16.0`），与上游社区客户端无官方关联。内核请配套 [xtanqn/tela-v100](https://github.com/xtanqn/tela-v100) 的 sm70/CUDA 12.8 发布包（引擎版本 `0.5.25`）；两个项目均保留各自上游许可（客户端 Apache-2.0，引擎 BUSL-1.1）。
