@@ -1,0 +1,308 @@
+"""Filesystem layout for Tela Desktop.
+
+Frozen layout (per-user install)::
+
+    %LOCALAPPDATA%\\TelaDesktop\\       <- default install dir (data root too)
+        TelaDesktop.exe
+        _internal\\            PyInstaller onedir payload
+        engines\\tela\\...     managed engine versions
+        config\\ jobs\\ library\\ logs\\
+
+Source layout uses ``<repo>/.devdata`` for the same tree, overridable with
+``TELA_DATA_DIR``.
+
+``APP_NAME``/``APP_TITLE`` are the product name shown to users. ``APP_ID`` is the
+install identity and deliberately still ``TelaStudio``: the registry key survives
+the directory rename, so an existing per-user install is upgraded in its old
+directory (``InstallDirRegKey``) instead of orphaning its config, drafts and job
+history.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+APP_NAME = "TelaDesktop"
+APP_TITLE = "Tela Desktop"
+APP_ID = "TelaStudio"
+APP_EXE = "TelaDesktop.exe"
+LEGACY_EXE = "TelaStudio.exe"
+
+ENGINE_ID = "tela"
+
+
+def is_frozen() -> bool:
+    return bool(getattr(sys, "frozen", False))
+
+
+def app_dir() -> Path:
+    """Directory that contains the executable (install root when frozen)."""
+    if is_frozen():
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
+
+
+def install_root() -> Path:
+    override = os.environ.get("TELA_INSTALL_ROOT")
+    if override:
+        return Path(override).expanduser().resolve()
+    return app_dir()
+
+
+def data_root() -> Path:
+    """Writable per-user data root.
+
+    Frozen builds install per-user, so the install root doubles as the data
+    root. Source runs keep data inside the repo for easy inspection.
+    """
+    override = os.environ.get("TELA_DATA_DIR")
+    if override:
+        return Path(override).expanduser().resolve()
+    if is_frozen():
+        return install_root()
+    return install_root() / ".devdata"
+
+
+def engine_root() -> Path:
+    return data_root() / "engines" / ENGINE_ID
+
+
+def engine_versions_dir() -> Path:
+    return engine_root() / "versions"
+
+
+def engine_state_path() -> Path:
+    return engine_root() / "state.json"
+
+
+def engine_downloads_dir() -> Path:
+    return engine_root() / ".downloads"
+
+
+def engine_staging_dir() -> Path:
+    return engine_root() / ".staging"
+
+
+def engine_trash_dir() -> Path:
+    return engine_root() / ".trash"
+
+
+def config_dir() -> Path:
+    return data_root() / "config"
+
+
+def settings_path() -> Path:
+    return config_dir() / "settings.json"
+
+
+def secrets_path() -> Path:
+    return config_dir() / "secrets.dat"
+
+
+def capabilities_dir() -> Path:
+    return config_dir() / "capabilities"
+
+
+def instance_path() -> Path:
+    return config_dir() / "instance.json"
+
+
+def logs_dir() -> Path:
+    return data_root() / "logs"
+
+
+def jobs_dir() -> Path:
+    return data_root() / "jobs"
+
+
+def cache_dir() -> Path:
+    """Derived data that can be regenerated (currently asset understanding)."""
+    return data_root() / "cache"
+
+
+def asset_cache_dir() -> Path:
+    """Cached reference-asset descriptions, keyed by file mtime/size/model."""
+    return cache_dir() / "asset-understanding"
+
+
+def downloads_dir() -> Path:
+    """Model download scratch: ``.part`` files and per-model download state.
+
+    Kept outside the model roots on purpose — a half-written file inside
+    ``diffusion_models`` would be picked up by the next scan as a model.
+    """
+    return data_root() / "downloads"
+
+
+def updates_dir() -> Path:
+    """Desktop-client update downloads and the generated apply helper."""
+    return data_root() / "updates"
+
+
+def tools_dir() -> Path:
+    """Application-managed runtime tools (llama.cpp, FFmpeg)."""
+    return data_root() / "tools"
+
+
+def llama_tools_dir() -> Path:
+    return tools_dir() / "llama"
+
+
+def ffmpeg_tools_dir() -> Path:
+    return tools_dir() / "ffmpeg"
+
+
+def ffmpeg_bin_dir() -> Path:
+    return ffmpeg_tools_dir() / "bin"
+
+
+def tools_downloads_dir() -> Path:
+    return downloads_dir() / "tools"
+
+
+def h3_skill_dir() -> Path:
+    """Bundled ``h3-prompt-writing`` skill (read-only)."""
+    bundled = resource_root() / "resources" / "skills" / "h3-prompt-writing"
+    if bundled.is_dir():
+        return bundled
+    return app_dir() / "resources" / "skills" / "h3-prompt-writing"
+
+
+def mv_skill_dir() -> Path:
+    """Bundled ``h3-mv-spec-v2`` skill (read-only)."""
+    bundled = resource_root() / "resources" / "skills" / "h3-mv-spec-v2"
+    if bundled.is_dir():
+        return bundled
+    return app_dir() / "resources" / "skills" / "h3-mv-spec-v2"
+
+
+def mv_dir() -> Path:
+    """MV projects and their intermediate/final media."""
+    return data_root() / "mv"
+
+
+def user_secrets_path() -> Path:
+    """Local-only secrets (never part of ``settings.json`` or diagnostics)."""
+    return config_dir() / "secrets.json"
+
+
+def models_manifest_path() -> Path:
+    """Bundled model manifest (``resources/models/manifest.json``)."""
+    bundled = resource_root() / "resources" / "models" / "manifest.json"
+    if bundled.is_file():
+        return bundled
+    return app_dir() / "resources" / "models" / "manifest.json"
+
+
+def library_dir() -> Path:
+    """作品库索引与缩略图缓存。"""
+    return data_root() / "library"
+
+
+def jobs_index_path() -> Path:
+    return data_root() / "jobs" / "index.sqlite3"
+
+
+def webview_data_dir() -> Path:
+    return data_root() / "webview"
+
+
+def resource_root() -> Path:
+    """Read-only bundled resources (PyInstaller ``_MEIPASS`` when frozen)."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        return Path(meipass)
+    return app_dir()
+
+
+def web_dist() -> Path:
+    bundled = resource_root() / "web" / "dist"
+    if bundled.is_dir():
+        return bundled
+    return app_dir() / "web" / "dist"
+
+
+def home_models_dir() -> Path:
+    return Path.home() / ".tela" / "models"
+
+
+def home_cache_dir() -> Path:
+    return Path.home() / ".cache" / "h3"
+
+
+def home_output_dir() -> Path:
+    return Path.home() / "tela-output"
+
+
+def comfyui_candidates() -> list[Path]:
+    """Likely ComfyUI model roots, in deterministic priority order.
+
+    The original two home-directory candidates miss common Windows layouts such
+    as ``D:\\ComfyUI_V100\\ComfyUI\\models``. Keep the originals first, then add
+    explicit env overrides and a bounded scan of drive roots.
+    """
+    home = Path.home()
+    candidates = [
+        home / "ComfyUI" / "models",
+        home / "Documents" / "ComfyUI" / "models",
+    ]
+    for key in ("COMFYUI_PATH", "COMFYUI_ROOT"):
+        raw = os.environ.get(key, "").strip()
+        if not raw:
+            continue
+        root = Path(raw).expanduser()
+        candidates.extend((root / "models", root / "ComfyUI" / "models"))
+
+    for drive in "CDEFGHIJKLMNOPQRSTUVWXYZ":
+        root = Path(f"{drive}:/")
+        if not root.exists():
+            continue
+        candidates.extend((root / "ComfyUI" / "models", root / "ComfyUI_v100" / "ComfyUI" / "models"))
+        try:
+            for child in sorted(root.glob("ComfyUI*")):
+                if child.is_dir():
+                    candidates.extend((child / "models", child / "ComfyUI" / "models"))
+        except OSError:
+            continue
+
+    seen: set[str] = set()
+    result: list[Path] = []
+    for candidate in candidates:
+        try:
+            key = str(candidate.resolve()).rstrip("\\/").lower()
+        except OSError:
+            key = str(candidate).rstrip("\\/").lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(candidate)
+    return result
+
+
+def ensure_runtime_dirs() -> None:
+    for p in (
+        data_root(),
+        config_dir(),
+        capabilities_dir(),
+        logs_dir(),
+        engine_root(),
+        engine_versions_dir(),
+        engine_downloads_dir(),
+        engine_staging_dir(),
+        engine_trash_dir(),
+        jobs_dir(),
+        downloads_dir(),
+        updates_dir(),
+        tools_dir(),
+        llama_tools_dir(),
+        ffmpeg_tools_dir(),
+        tools_downloads_dir(),
+        mv_dir(),
+    ):
+        p.mkdir(parents=True, exist_ok=True)
+
+
+def display_path(path: Path | str) -> str:
+    return str(path)

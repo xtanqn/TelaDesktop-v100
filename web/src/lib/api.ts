@@ -1,0 +1,576 @@
+import type {
+  AccessInfo,
+  ApiErrorBody,
+  AppUpdateEnvelope,
+  AssetProbe,
+  AssetUnderstanding,
+  AssetUnderstandRequest,
+  BatchRequest,
+  BatchResult,
+  Bootstrap,
+  CacheOverview,
+  CacheStats,
+  Capabilities,
+  DepsEnvelope,
+  DoctorResult,
+  DownloadsState,
+  Draft,
+  DraftSummary,
+  EngineCheck,
+  EngineEnvelope,
+  FailurePolicy,
+  Hardware,
+  Job,
+  JobLogs,
+  LibraryItem,
+  LibraryList,
+  LibraryQuery,
+  LibraryScan,
+  LlmStatus,
+  MinimalProfileEnvelope,
+  ModelCatalog,
+  ModelDeleteResult,
+  ModelImportResult,
+  ModelMoveResult,
+  MvOptions,
+  MvProject,
+  MvProjectSummary,
+  MvPromptValidateRequest,
+  MvPromptValidation,
+  MvRenderSettings,
+  MvStoryboardRequest,
+  MvStoryboardResponse,
+  Preset,
+  PreviewResult,
+  ProbeResult,
+  PromptLibraryEnvelope,
+  PromptOptimizeRequest,
+  PromptOptimizeResult,
+  PromptSnippet,
+  QueueExport,
+  QueueImportResult,
+  RefModLimits,
+  RefModBatchResult,
+  RefModImportResult,
+  RefModPreflight,
+  RefModSummary,
+  ServeEnvelope,
+  ServeFree,
+  ServeLog,
+  ServeStartRequest,
+  ServeStatus,
+  SettingsPublic,
+  Spec,
+  SpecModeMeta,
+  SpecValidation,
+  Storyboard,
+  StoryboardLimits,
+  StoryboardPreflight,
+  StoryboardShot,
+  StoryboardSummary,
+  V100Profile,
+} from "./types";
+
+export class ApiError extends Error {
+  code: string;
+  detail: string;
+  status: number;
+  /** Seconds the server asked us to wait (`Retry-After`), when it sent one. */
+  retryAfter?: number;
+
+  constructor(message: string, code = "INTERNAL", detail = "", status = 0, retryAfter?: number) {
+    super(message);
+    this.name = "ApiError";
+    this.code = code;
+    this.detail = detail;
+    this.status = status;
+    this.retryAfter = retryAfter;
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (init?.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const response = await fetch(path, { ...init, headers, credentials: "same-origin" });
+  const text = await response.text();
+  let payload: unknown = null;
+  if (text) {
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      payload = text;
+    }
+  }
+  if (!response.ok) {
+    const body = payload as ApiErrorBody | null;
+    const error = body && typeof body === "object" && "error" in body ? body.error : null;
+    const retryAfterHeader = response.headers.get("retry-after");
+    const retryAfter = retryAfterHeader ? Number.parseInt(retryAfterHeader, 10) : Number.NaN;
+    throw new ApiError(
+      error?.message || `请求失败（HTTP ${response.status}）`,
+      error?.code || "HTTP_ERROR",
+      error?.detail || (typeof payload === "string" ? payload : ""),
+      response.status,
+      Number.isFinite(retryAfter) ? Math.max(0, retryAfter) : undefined,
+    );
+  }
+  return payload as T;
+}
+
+export const api = {
+  bootstrap: () => request<Bootstrap>("/api/bootstrap"),
+  hardware: (refresh = false) => request<Hardware>(`/api/system/hardware${refresh ? "?refresh=1" : ""}`),
+  doctor: (refresh = false) => request<DoctorResult>(`/api/system/doctor${refresh ? "?refresh=1" : ""}`),
+  accessInfo: () => request<AccessInfo>("/api/system/access"),
+  v100Profiles: () => request<{ profiles: Record<string, V100Profile> }>("/api/spec/v100-profiles"),
+  engine: () => request<EngineEnvelope>("/api/engine"),
+  appUpdate: () => request<AppUpdateEnvelope>("/api/app/update"),
+  checkAppUpdate: (force = true) =>
+    request<{ check: AppUpdateEnvelope["check"] }>("/api/app/update/check", {
+      method: "POST",
+      body: JSON.stringify({ force }),
+    }),
+  downloadAppUpdate: () =>
+    request<{ update: AppUpdateEnvelope["update"] }>("/api/app/update/download", { method: "POST" }),
+  cancelAppUpdate: () =>
+    request<{ update: AppUpdateEnvelope["update"] }>("/api/app/update/cancel", { method: "POST" }),
+  installAppUpdate: () =>
+    request<{ result: { ok: boolean; restarting: boolean; version?: string | null } }>(
+      "/api/app/update/install",
+      { method: "POST" },
+    ),
+  serve: () => request<ServeEnvelope>("/api/serve"),
+  startServe: (payload: ServeStartRequest) =>
+    request<{ serve: ServeStatus }>("/api/serve/start", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  stopServe: () =>
+    request<{ serve: ServeStatus }>("/api/serve/stop", { method: "POST" }),
+  freeServe: () =>
+    request<{ free: ServeFree; serve: ServeStatus }>("/api/serve/free", { method: "POST" }),
+  serveLog: (lines = 300) =>
+    request<{ log: ServeLog }>(`/api/serve/log?lines=${lines}`),
+  checkUpdate: (force = true) =>
+    request<{ check: EngineCheck }>("/api/engine/check", {
+      method: "POST",
+      body: JSON.stringify({ force }),
+    }),
+  install: (payload: { version?: string; zipPath?: string; expectedVersion?: string }) =>
+    request<{ install: EngineEnvelope["install"] }>("/api/engine/install", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  cancelInstall: () =>
+    request<{ install: EngineEnvelope["install"] }>("/api/engine/install/cancel", { method: "POST" }),
+  activate: (version: string) =>
+    request<{ engine: EngineEnvelope["engine"] }>("/api/engine/activate", {
+      method: "POST",
+      body: JSON.stringify({ version }),
+    }),
+  rollback: () => request<{ engine: EngineEnvelope["engine"] }>("/api/engine/rollback", { method: "POST" }),
+  verify: (version?: string) =>
+    request<{ verify: { ok: boolean; version: string; expected: string; output: string }; engine: EngineEnvelope["engine"] }>(
+      "/api/engine/verify",
+      { method: "POST", body: JSON.stringify(version ? { version } : {}) },
+    ),
+  removeVersion: (version: string) =>
+    request<{ engine: EngineEnvelope["engine"] }>(`/api/engine/versions/${encodeURIComponent(version)}`, {
+      method: "DELETE",
+    }),
+  capabilities: (version?: string, refresh = false) =>
+    request<{ capabilities: Capabilities }>(
+      `/api/engine/capabilities?${new URLSearchParams({
+        ...(version ? { version } : {}),
+        ...(refresh ? { refresh: "1" } : {}),
+      })}`,
+    ),
+  deps: (refresh = false, deep = false) =>
+    request<DepsEnvelope>(
+      `/api/deps?${new URLSearchParams({
+        ...(refresh ? { refresh: "1" } : {}),
+        ...(deep ? { deep: "1" } : {}),
+      })}`,
+    ),
+  installDep: (name: "llama" | "ffmpeg", force = false) =>
+    request<{ install: DepsEnvelope["install"] }>("/api/deps/install", {
+      method: "POST",
+      body: JSON.stringify({ name, force }),
+    }),
+  cancelDepInstall: () =>
+    request<{ install: DepsEnvelope["install"] }>("/api/deps/install/cancel", { method: "POST" }),
+  removeDep: (name: "llama" | "ffmpeg") =>
+    request<DepsEnvelope>(`/api/deps/${name}`, { method: "DELETE" }),
+  llm: () => request<LlmStatus>("/api/llm"),
+  startLlm: () => request<{ local: LlmStatus["local"] }>("/api/llm/start", { method: "POST" }),
+  stopLlm: () => request<{ local: LlmStatus["local"] }>("/api/llm/stop", { method: "POST" }),
+  testLlm: () => request<{ ok: boolean; reply: string; elapsedMs: number; model: string }>("/api/llm/test", { method: "POST" }),
+  saveLlmKey: (apiKey: string) =>
+    request<{ keySet: boolean }>("/api/llm/credentials", {
+      method: "PUT",
+      body: JSON.stringify({ apiKey }),
+    }),
+  clearLlmKey: () => request<{ keySet: boolean }>("/api/llm/credentials", { method: "DELETE" }),
+  optimizePrompt: (payload: PromptOptimizeRequest) =>
+    request<PromptOptimizeResult>("/api/prompt/optimize", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  cancelOptimize: (requestId: string) =>
+    request<{ cancelled: boolean }>("/api/prompt/optimize/cancel", {
+      method: "POST",
+      body: JSON.stringify({ requestId }),
+    }),
+  understandAsset: (payload: AssetUnderstandRequest) =>
+    request<{ asset: AssetUnderstanding }>("/api/prompt/assets/understand", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  settings: () => request<SettingsPublic>("/api/settings"),
+  saveSettings: (patch: Record<string, unknown>) =>
+    request<{ settings: SettingsPublic["settings"]; resolved: SettingsPublic["resolved"]; env: Record<string, string> }>(
+      "/api/settings",
+      { method: "PUT", body: JSON.stringify({ patch }) },
+    ),
+  pick: (payload: { kind: "file" | "dir" | "save"; title?: string; initialDir?: string; filters?: { label: string; pattern: string }[]; defaultName?: string }) =>
+    request<{ paths: string[] }>("/api/fs/pick", { method: "POST", body: JSON.stringify(payload) }),
+  probe: (path: string) => request<ProbeResult>("/api/fs/probe", { method: "POST", body: JSON.stringify({ path }) }),
+  reveal: (path: string) => request<{ ok: boolean }>("/api/fs/reveal", { method: "POST", body: JSON.stringify({ path }) }),
+  openPath: (path: string) => request<{ ok: boolean }>("/api/fs/open", { method: "POST", body: JSON.stringify({ path }) }),
+  openExternal: (url: string) =>
+    request<{ ok: boolean }>("/api/system/open-external", { method: "POST", body: JSON.stringify({ url }) }),
+  diagnostics: (options?: { includeSettings?: boolean; includeLogs?: boolean }) =>
+    request<{ path: string; sizeBytes: number; createdAt: string }>("/api/system/diagnostics", {
+      method: "POST",
+      body: JSON.stringify(options || {}),
+    }),
+  logs: (file = "", lines = 200) =>
+    request<{ file: string; path?: string; lines: string[]; sizeBytes?: number }>(
+      `/api/logs/tail?${new URLSearchParams({ file, lines: String(lines) })}`,
+    ),
+
+  // -- workbench (M1-B) ------------------------------------------------
+  modes: () => request<{ version: number; modes: SpecModeMeta[] }>("/api/spec/modes"),
+  defaults: (mode: string) =>
+    request<{ spec: Spec }>(`/api/spec/defaults?mode=${encodeURIComponent(mode)}`),
+  minimalProfile: (mode: string, checkpoint = "") =>
+    request<MinimalProfileEnvelope>(
+      `/api/minimal/profile?mode=${encodeURIComponent(mode)}${
+        checkpoint ? `&checkpoint=${encodeURIComponent(checkpoint)}` : ""
+      }`,
+    ),
+
+  // -- MV workbench -----------------------------------------------------
+  mvOptions: () => request<MvOptions>("/api/mv/options"),
+  mvStoryboard: (payload: MvStoryboardRequest) =>
+    request<MvStoryboardResponse>("/api/mv/storyboard", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  mvCancelStoryboard: () =>
+    request<{ cancelled: boolean }>("/api/mv/storyboard/cancel", { method: "POST" }),
+  mvValidatePrompt: (payload: MvPromptValidateRequest) =>
+    request<MvPromptValidation>("/api/mv/prompt/validate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  mvProjects: () => request<{ projects: MvProjectSummary[] }>("/api/mv/projects"),
+  mvCreateProject: (payload: {
+    inputs: Record<string, unknown>;
+    storyboard: Record<string, unknown>;
+    render: Partial<MvRenderSettings>;
+  }) =>
+    request<{ project: MvProject }>("/api/mv/projects", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  mvProject: (id: string) =>
+    request<{ project: MvProject }>(`/api/mv/projects/${encodeURIComponent(id)}`),
+  mvDeleteProject: (id: string) =>
+    request<{ deleted: boolean }>(`/api/mv/projects/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  mvUpdateSettings: (id: string, settings: Partial<MvRenderSettings>) =>
+    request<{ project: MvProject }>(
+      `/api/mv/projects/${encodeURIComponent(id)}/render-settings`,
+      { method: "PATCH", body: JSON.stringify(settings) },
+    ),
+  mvRender: (id: string) =>
+    request<{ project: MvProject }>(`/api/mv/projects/${encodeURIComponent(id)}/render`, {
+      method: "POST",
+    }),
+  mvRegenerateShot: (id: string, index: number, prompt: string) =>
+    request<{ project: MvProject }>(
+      `/api/mv/projects/${encodeURIComponent(id)}/shots/${index}/regenerate`,
+      { method: "POST", body: JSON.stringify({ prompt }) },
+    ),
+  mvStop: (id: string) =>
+    request<{ project: MvProject }>(`/api/mv/projects/${encodeURIComponent(id)}/stop`, {
+      method: "POST",
+    }),
+  mvMerge: (id: string) =>
+    request<{ project: MvProject }>(`/api/mv/projects/${encodeURIComponent(id)}/merge`, {
+      method: "POST",
+    }),
+  mvResetRender: (id: string) =>
+    request<{ project: MvProject }>(
+      `/api/mv/projects/${encodeURIComponent(id)}/reset-render`,
+      { method: "POST" },
+    ),
+  batchJobs: (payload: BatchRequest) =>
+    request<BatchResult>("/api/jobs/batch", { method: "POST", body: JSON.stringify(payload) }),
+  exportQueue: (includeFinished = true) =>
+    request<{ queue: QueueExport; count: number }>(
+      `/api/queue/export?includeFinished=${includeFinished ? "true" : "false"}`,
+    ),
+  importQueue: (queue: QueueExport, failurePolicy: FailurePolicy = "continue") =>
+    request<QueueImportResult>("/api/queue/import", {
+      method: "POST",
+      body: JSON.stringify({ queue, failurePolicy }),
+    }),
+  presets: () => request<{ presets: Preset[] }>("/api/presets"),
+  savePreset: (payload: { id: string; title: string; spec: Spec }) =>
+    request<{ preset: Preset }>("/api/presets", { method: "POST", body: JSON.stringify(payload) }),
+  deletePreset: (id: string) =>
+    request<{ ok: boolean; id: string }>(`/api/presets/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  prompts: () => request<PromptLibraryEnvelope>("/api/prompts"),
+  savePrompt: (payload: { id?: string; title: string; text: string; tags: string[]; mode?: string }) =>
+    request<{ prompt: PromptSnippet }>("/api/prompts", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deletePrompt: (id: string) =>
+    request<{ ok: boolean; id: string }>(`/api/prompts/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  importPrompts: (path: string) =>
+    request<{ imported: PromptSnippet[]; count: number; skipped: string[] }>("/api/prompts/import", {
+      method: "POST",
+      body: JSON.stringify({ path }),
+    }),
+  exportPrompts: (path: string) =>
+    request<{ path: string; count: number }>("/api/prompts/export", {
+      method: "POST",
+      body: JSON.stringify({ path }),
+    }),
+  validate: (spec: Spec) =>
+    request<SpecValidation>("/api/validate", { method: "POST", body: JSON.stringify({ spec }) }),
+  preview: (spec: Spec, engineExe = "tela.exe") =>
+    request<PreviewResult>("/api/command/preview", {
+      method: "POST",
+      body: JSON.stringify({ spec, engineExe }),
+    }),
+  exportCommand: (payload: { spec?: Spec; jobId?: string; format: "ps1" | "bat"; path: string }) =>
+    request<{ path: string; format: string; sizeBytes: number; argvLength: number }>("/api/command/export", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  models: () => request<{ models: ModelCatalog }>("/api/models"),
+  modelsScan: () => request<{ models: ModelCatalog }>("/api/models/scan", { method: "POST" }),
+  importModels: (payload: { role: string; paths: string[] }) =>
+    request<{ import: ModelImportResult; models: ModelCatalog }>("/api/models/import", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteModel: (path: string) =>
+    request<{ deleted: ModelDeleteResult; models: ModelCatalog }>("/api/models/delete", {
+      method: "POST",
+      body: JSON.stringify({ path }),
+    }),
+  moveModel: (payload: { path: string; role: string }) =>
+    request<{ moved: ModelMoveResult; models: ModelCatalog }>("/api/models/move", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  cache: () => request<CacheOverview>("/api/cache"),
+  cleanCache: () =>
+    request<{ clean: { path: string; files: number; bytes: number; freedBytes: number }; cache: CacheStats }>(
+      "/api/cache/clean",
+      { method: "POST" },
+    ),
+  downloads: () => request<{ downloads: DownloadsState }>("/api/models/downloads"),
+  startDownloads: (payload: { modelIds?: string[]; pack?: string }) =>
+    request<{ downloads: DownloadsState }>("/api/models/downloads", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  pauseDownload: (id: string) =>
+    request<{ downloads: DownloadsState }>(`/api/models/downloads/${encodeURIComponent(id)}/pause`, {
+      method: "POST",
+    }),
+  cancelDownload: (id: string) =>
+    request<{ downloads: DownloadsState }>(`/api/models/downloads/${encodeURIComponent(id)}/cancel`, {
+      method: "POST",
+    }),
+  cancelAllDownloads: () =>
+    request<{ downloads: DownloadsState }>("/api/models/downloads/cancel-all", { method: "POST" }),
+  drafts: () => request<{ drafts: DraftSummary[] }>("/api/specs"),
+  draft: (id: string) => request<{ draft: Draft }>(`/api/specs/${encodeURIComponent(id)}`),
+  saveDraft: (id: string, spec: Spec, title = "") =>
+    request<{ draft: Draft }>(`/api/specs/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify({ spec, title }),
+    }),
+  deleteDraft: (id: string) =>
+    request<{ ok: boolean }>(`/api/specs/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  probeAssets: (paths: string[]) =>
+    request<{ assets: AssetProbe[] }>("/api/media/probe", {
+      method: "POST",
+      body: JSON.stringify({ paths }),
+    }),
+  saveInpaintMask: (png: string, session = "inpaint") =>
+    request<{ path: string; width: number; height: number; bytes: number }>("/api/inpaint/mask", {
+      method: "POST",
+      body: JSON.stringify({ session, png }),
+    }),
+  mediaUrl: (path: string) => `/api/media/preview?path=${encodeURIComponent(path)}`,
+
+  // -- jobs (M1-C) ------------------------------------------------------
+  jobs: (status = "", limit = 200) =>
+    request<{ jobs: Job[] }>(
+      `/api/jobs?${new URLSearchParams({ ...(status ? { status } : {}), limit: String(limit) })}`,
+    ),
+  job: (id: string) => request<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}`),
+  /** Latest sampling preview; ``v`` busts WebView2's image cache per frame. */
+  jobPreviewUrl: (id: string, seq = 0) =>
+    `/api/jobs/${encodeURIComponent(id)}/preview${seq > 0 ? `?v=${seq}` : ""}`,
+  createJob: (spec: Spec, title = "") =>
+    request<{ job: Job }>("/api/jobs", { method: "POST", body: JSON.stringify({ spec, title }) }),
+  cancelJob: (id: string) =>
+    request<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
+  retryJob: (id: string) =>
+    request<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}/retry`, { method: "POST" }),
+  jobLogs: (id: string, after = 0, limit = 500) =>
+    request<JobLogs>(
+      `/api/jobs/${encodeURIComponent(id)}/logs?${new URLSearchParams({
+        after: String(after),
+        limit: String(limit),
+      })}`,
+    ),
+  revealJob: (id: string) =>
+    request<{ ok: boolean; path: string }>(`/api/jobs/${encodeURIComponent(id)}/reveal`, { method: "POST" }),
+  deleteJob: (id: string) =>
+    request<{ ok: boolean; jobId: string }>(`/api/jobs/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  thumbUrl: (path: string, size = 512) =>
+    `/api/media/thumb?${new URLSearchParams({ path, size: String(size) })}`,
+  // 作品库文件访问：只放行索引里的路径（后端校验）
+  fileThumbUrl: (path: string, size = 512) =>
+    `/api/files/thumb?${new URLSearchParams({ path, size: String(size) })}`,
+  fileStreamUrl: (path: string) => `/api/files/stream?${new URLSearchParams({ path })}`,
+  library: (params: LibraryQuery = {}) => {
+    const search = new URLSearchParams();
+    if (params.query) search.set("query", params.query);
+    if (params.kind) search.set("kind", params.kind);
+    if (params.mode) search.set("mode", params.mode);
+    if (params.source) search.set("source", params.source);
+    if (params.favorite !== undefined) search.set("favorite", params.favorite ? "1" : "0");
+    if (params.sort) search.set("sort", params.sort);
+    if (params.limit !== undefined) search.set("limit", String(params.limit));
+    if (params.offset !== undefined) search.set("offset", String(params.offset));
+    if (params.refresh) search.set("refresh", "1");
+    return request<LibraryList>(`/api/library?${search.toString()}`);
+  },
+  libraryItem: (id: string) => request<{ item: LibraryItem }>(`/api/library/${encodeURIComponent(id)}`),
+  libraryScan: () => request<{ scan: LibraryScan }>("/api/library/scan", { method: "POST" }),
+  libraryUpload: async (files: File[]) => {
+    const form = new FormData();
+    for (const file of files) form.append("files", file);
+    return request<{ saved: { path: string; name: string }[]; scan: LibraryScan }>("/api/library/upload", {
+      method: "POST",
+      body: form,
+    });
+  },
+  libraryUpdate: (id: string, patch: { favorite?: boolean; tags?: string[] }) =>
+    request<{ item: LibraryItem }>(`/api/library/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  libraryDelete: (id: string, deleteFile = false) =>
+    request<{ ok: boolean; fileDeleted: boolean }>(
+      `/api/library/${encodeURIComponent(id)}${deleteFile ? "?delete_file=1" : ""}`,
+      { method: "DELETE" },
+    ),
+  librarySpec: (id: string) =>
+    request<{ spec: Spec }>(`/api/library/${encodeURIComponent(id)}/spec`),
+  libraryRenderspec: (id: string) =>
+    request<{ spec: Spec; source: string; issues: { code: string; message: string }[] }>(
+      `/api/library/${encodeURIComponent(id)}/renderspec`,
+    ),
+  libraryReplay: (id: string) =>
+    request<{ job: { id: string } }>(`/api/library/${encodeURIComponent(id)}/replay`, {
+      method: "POST",
+    }),
+
+  // -- storyboards (M5) ------------------------------------------------
+  storyboards: () => request<{ storyboards: StoryboardSummary[] }>("/api/storyboards"),
+  storyboardLimits: () => request<{ limits: StoryboardLimits }>("/api/storyboards/limits"),
+  storyboard: (id: string) =>
+    request<{ storyboard: Storyboard }>(`/api/storyboards/${encodeURIComponent(id)}`),
+  saveStoryboard: (payload: { id?: string; title: string; shots: StoryboardShot[]; spec: Spec }) =>
+    request<{ storyboard: Storyboard }>("/api/storyboards", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteStoryboard: (id: string) =>
+    request<{ ok: boolean; id: string }>(`/api/storyboards/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  storyboardPreflight: (spec: Spec) =>
+    request<StoryboardPreflight>("/api/storyboards/preflight", {
+      method: "POST",
+      body: JSON.stringify({ spec }),
+    }),
+  submitStoryboard: (id: string) =>
+    request<{ job: Job }>(`/api/storyboards/${encodeURIComponent(id)}/submit`, { method: "POST" }),
+  importStoryboard: (path: string) =>
+    request<{ shots: StoryboardShot[] }>("/api/storyboards/import", {
+      method: "POST",
+      body: JSON.stringify({ path }),
+    }),
+  exportStoryboard: (path: string, shots: StoryboardShot[]) =>
+    request<{ ok: boolean; path: string; sizeBytes: number; shots: number }>("/api/storyboards/export", {
+      method: "POST",
+      body: JSON.stringify({ path, shots }),
+    }),
+
+  // -- RefMod (M5) -----------------------------------------------------
+  refmods: () =>
+    request<{ refmods: RefModSummary[]; root: string; refmodDir: string; limits: RefModLimits }>(
+      "/api/refmods",
+    ),
+  refmodLimits: () => request<{ limits: RefModLimits; root: string }>("/api/refmods/limits"),
+  refmodPreflight: (spec: Spec, overwrite = false) =>
+    request<RefModPreflight>("/api/refmods/preflight", {
+      method: "POST",
+      body: JSON.stringify({ spec, overwrite }),
+    }),
+  createRefMod: (spec: Spec, title: string, overwrite = false) =>
+    request<{ job: Job; target: string }>("/api/refmods", {
+      method: "POST",
+      body: JSON.stringify({ spec, title, overwrite }),
+    }),
+  batchCreateRefMods: (payload: {
+    spec: Spec;
+    items: { path: string; outName: string }[];
+    overwrite?: boolean;
+  }) =>
+    request<RefModBatchResult>("/api/refmods/batch", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  importRefMods: (paths: string[], overwrite = false) =>
+    request<RefModImportResult>("/api/refmods/import", {
+      method: "POST",
+      body: JSON.stringify({ paths, overwrite }),
+    }),
+  renameRefMod: (id: string, name: string) =>
+    request<{ refmod: RefModSummary }>(`/api/refmods/${encodeURIComponent(id)}/rename`, {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    }),
+  deleteRefMod: (id: string) =>
+    request<{ ok: boolean; id: string; path: string; recycle: boolean }>(
+      `/api/refmods/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    ),
+};
