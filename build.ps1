@@ -341,23 +341,36 @@ if (-not $SkipApp) {
         Write-Ok "V100 引擎已复制进客户端目录：engines\tela"
     }
 
-    # V100 branch: ship CUDA 12 runtime DLLs next to TelaDesktop.exe and beside
-    # tela.exe. The V100 engine imports cudart64_12.dll / cublasLt64_12.dll but
-    # does not carry them; customers must not need a full CUDA Toolkit install.
-    $cudaSrc = $CudaBinDir
-    if (-not $cudaSrc -or -not (Test-Path $cudaSrc)) {
-        $cudaSrc = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin"
-    }
+    # V100 branch: CUDA 12 runtime DLLs. Official-layout engine zips already
+    # carry cudart64_12.dll / cublasLt64_12.dll in their bin/ directory, so do
+    # not duplicate them next to TelaDesktop.exe (cublasLt64_12 alone is 660 MB).
+    # Only the legacy bare-tela.exe layout needs the DLLs copied in.
     $cudaDlls = @("cudart64_12.dll", "cublasLt64_12.dll")
-    $cudaFound = @($cudaDlls | Where-Object { Test-Path (Join-Path $cudaSrc $_) })
-    if ($cudaFound.Count -ne $cudaDlls.Count) {
-        $missing = ($cudaDlls | Where-Object { -not (Test-Path (Join-Path $cudaSrc $_)) }) -join ", "
-        throw "缺少 CUDA 12 运行库 DLL：$missing（目录：$cudaSrc）"
+    $engineBinDir = $null
+    if ($EngineDir -and (Test-Path $installedEngineRoot)) {
+        $installedExe = Get-ChildItem $installedEngineRoot -Recurse -Filter "tela.exe" -File -ErrorAction SilentlyContinue |
+                        Select-Object -First 1 -ExpandProperty FullName
+        if ($installedExe) { $engineBinDir = Split-Path $installedExe -Parent }
     }
-    foreach ($dll in $cudaDlls) {
-        Copy-Item (Join-Path $cudaSrc $dll) (Join-Path $AppDir $dll) -Force
+    $engineHasCuda = $engineBinDir -and
+        (@($cudaDlls | Where-Object { Test-Path (Join-Path $engineBinDir $_) }).Count -eq $cudaDlls.Count)
+    if ($engineHasCuda) {
+        Write-Ok "引擎自带 CUDA 12 运行库（$engineBinDir），跳过根目录重复复制"
+    } else {
+        $cudaSrc = $CudaBinDir
+        if (-not $cudaSrc -or -not (Test-Path $cudaSrc)) {
+            $cudaSrc = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin"
+        }
+        $cudaFound = @($cudaDlls | Where-Object { Test-Path (Join-Path $cudaSrc $_) })
+        if ($cudaFound.Count -ne $cudaDlls.Count) {
+            $missing = ($cudaDlls | Where-Object { -not (Test-Path (Join-Path $cudaSrc $_)) }) -join ", "
+            throw "缺少 CUDA 12 运行库 DLL：$missing（目录：$cudaSrc）"
+        }
+        foreach ($dll in $cudaDlls) {
+            Copy-Item (Join-Path $cudaSrc $dll) (Join-Path $AppDir $dll) -Force
+        }
+        Write-Ok "CUDA 12 运行库已复制进客户端目录：cudart64_12.dll / cublasLt64_12.dll"
     }
-    Write-Ok "CUDA 12 运行库已复制进客户端目录：cudart64_12.dll / cublasLt64_12.dll"
 
 
     $sizeMb = [math]::Round(((Get-ChildItem $AppDir -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB, 1)
