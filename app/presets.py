@@ -113,6 +113,19 @@ BUILTIN_EXAMPLES: tuple[dict[str, Any], ...] = (
         accel={"spark": False},
         audio={"mode": "none", "path": ""},
     ),
+    _example(
+        "example:v100-int8-native",
+        "V100 · INT8 原生 · turbo 4步",
+        "0.4mp/73f/seed666；dit=int8 走 W8A16 cuBLASLt FP16 Tensor Core，1-byte 权重常驻显存。",
+        "t2v",
+        model={"profile": "v100-h3-int8-native-turbo-4step", "checkpoint": "", "loras": []},
+        output={"aspect": "16:9", "megapixels": 0.4, "width": 864, "height": 480, "durationS": 3, "frames": 73, "seed": 666},
+        sampling={"sampler": "euler", "steps": 4, "cfg": 1.0, "shift": "12/3"},
+        quant={"text": "w4a8", "dit": "int8", "attn-dense": "sol", "vae-video-dec": "fp16"},
+        memory={"vramBudget": "16gb"},
+        accel={"spark": False},
+        audio={"mode": "none", "path": ""},
+    ),
 )
 
 

@@ -34,7 +34,11 @@ _MODEL_ROLES = (
     ("audioVae", "vae", "vae"),
 )
 
-PROFILE_IDS = ("v100-h3-fp8-turbo-4step", "v100-h3-int8-turbo-4step")
+PROFILE_IDS = (
+    "v100-h3-fp8-turbo-4step",
+    "v100-h3-int8-turbo-4step",
+    "v100-h3-int8-native-turbo-4step",
+)
 
 # The current Spec uses aspect + megapixels, not the legacy ``--size`` token.
 # These megapixel values reproduce the V100 matrix dimensions on the 32 grid.
@@ -48,7 +52,7 @@ _SIZE_GEOMETRY = {
 _FRAMES = (124, 240, 360)
 
 
-def _profile(*, profile_id: str, title: str, checkpoint: str, vae_video_dec: str) -> dict[str, Any]:
+def _profile(*, profile_id: str, title: str, checkpoint: str, vae_video_dec: str, dit: str = "bf16") -> dict[str, Any]:
     return {
         "id": profile_id,
         "title": title,
@@ -61,7 +65,7 @@ def _profile(*, profile_id: str, title: str, checkpoint: str, vae_video_dec: str
         "audioVae": AUDIO_VAE,
         "quant": {
             "text": "w4a8",
-            "dit": "bf16",
+            "dit": dit,
             "attn-dense": "sol",
             "vae-video-dec": vae_video_dec,
         },
@@ -92,6 +96,13 @@ PROFILES: dict[str, dict[str, Any]] = {
         title="V100 · INT8 · turbo 4步",
         checkpoint=INT8_CHECKPOINT,
         vae_video_dec="fp16",
+    ),
+    "v100-h3-int8-native-turbo-4step": _profile(
+        profile_id="v100-h3-int8-native-turbo-4step",
+        title="V100 · INT8 原生 · turbo 4步",
+        checkpoint=INT8_CHECKPOINT,
+        vae_video_dec="fp16",
+        dit="int8",
     ),
 }
 

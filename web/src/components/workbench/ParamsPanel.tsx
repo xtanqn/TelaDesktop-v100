@@ -629,6 +629,7 @@ export function ParamsPanel({
               <option value="">（标准 / 官方引擎）</option>
               <option value="v100-h3-fp8-turbo-4step">V100 · FP8 · turbo 4步</option>
               <option value="v100-h3-int8-turbo-4step">V100 · INT8 · turbo 4步</option>
+              <option value="v100-h3-int8-native-turbo-4step">V100 · INT8 原生 · turbo 4步</option>
             </Select>
             <span className="field-hint">
               选择 V100 预设会填入对应模型、量化、采样与显存预算；官方预设读取资产页「设为默认」的组件模型。

@@ -767,17 +767,9 @@ def _rule_quant_arch(spec: dict[str, Any], ctx: ValidationContext, issues: list[
             hint="NVFP4 仅 sm_120 / sm_121 可用；请改用 INT4 / INT8。",
             fix={"kind": "set", "label": "改用 w4a8", "value": "w4a8"},
         )
-    if sm_arch == "sm_70" and str(quant.get("dit") or "").lower() == "int8":
-        _add(
-            issues,
-            "V18_SM70_DIT_INT8",
-            18,
-            "block",
-            "V100 sm70 不支持 dit=int8 原生 GEMM",
-            field="quant.dit",
-            hint="V100 专版请使用 bf16 / fp8 检查点；INT8 量化路径会退化为低效兼容模式。",
-            fix={"kind": "set", "label": "改用 bf16", "value": "bf16"},
-        )
+    # V100 sm70 supports both dit=bf16 (pre-dequantized FP16Safe path) and
+    # dit=int8 (native W8A16 cuBLASLt FP16 Tensor Core path on the V100 kernel).
+    # The old V18 block is intentionally removed; no gate on sm_70 + dit=int8.
 
 
 def _rule_vram_budget(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]) -> None:

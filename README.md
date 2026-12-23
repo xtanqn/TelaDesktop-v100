@@ -35,19 +35,21 @@ llama.cpp / FFmpeg，以及**你主动使用云端提示词助手 / 素材理解
 - 配套内核固定为 `xtanqn/tela-v100` 的 `0.5.25`（sm70 / CUDA 12.8，SolAttn + SolVAE + FP8 常驻 + `fold_fp8_fast`）；旧 `0.5.20` 已从客户端与 payload 移除，不保留回滚备份。
 - 打包时无需系统 CUDA Toolkit：引擎 zip 自带 `cudart64_12.dll` / `cublasLt64_12.dll`，`build.ps1` 检测到后会跳过根目录重复复制，避免 660 MB 冗余与潜在 DLL 冲突。
 
-### 两套 V100 预设（工作台与服务页共用）
+### 三套 V100 预设（工作台与服务页共用）
 
-| 预设 | `v100-h3-fp8-turbo-4step`（V100 · FP8 · turbo 4步） | `v100-h3-int8-turbo-4step`（V100 · INT8 · turbo 4步） |
-|---|---|---|
-| DiT | `minimax_h3_hybrid_fl2va_ref2va_b25-49-fp8_scaled.safetensors` | `minimax_h3_hybrid_fl2va_ref2va_b25-49-int8.safetensors` |
-| Text Encoder | `qwen3vl_32b_minimax_h3_int4_convrot.safetensors` | 同左 |
-| Video VAE（编码 / 解码统一） | `minimax_h3_sol_vae_fp16.safetensors` | 同左 |
-| Audio VAE | `minimax_h3_audio_vae_fp32.safetensors` | 同左 |
-| LoRA | `minimax_h3_turbo_v4_step600_ema_pruned_comfyui.safetensors`，强度 `0.75`，`fold` | 同左 |
-| 量化 | `text=w4a8`、`dit=bf16`、`attn-dense=sol`、`vae-video-dec=fp16` | 同左 |
-| 采样 | `euler` / `4 steps` / `cfg 1.0` / `shift 12/3` | 同左 |
-| 显存与加速 | `vram-budget=16gb`，`spark=False` | 同左 |
-| 几何 | `0.4mp / 0.5mp / 0.6mp / 0.9mp`（`864×480` 等 32 倍数）、帧数 `124 / 240 / 360`、默认 `73 帧`、`seed 666` | 同左 |
+| 预设 | `v100-h3-fp8-turbo-4step`（V100 · FP8 · turbo 4步） | `v100-h3-int8-turbo-4step`（V100 · INT8 · turbo 4步，兼容模式） | `v100-h3-int8-native-turbo-4step`（V100 · INT8 原生 · turbo 4步） |
+|---|---|---|---|
+| DiT | `minimax_h3_hybrid_fl2va_ref2va_b25-49-fp8_scaled.safetensors` | `minimax_h3_hybrid_fl2va_ref2va_b25-49-int8.safetensors` | 同 INT8 兼容预设 |
+| Text Encoder | `qwen3vl_32b_minimax_h3_int4_convrot.safetensors` | 同左 | 同左 |
+| Video VAE（编码 / 解码统一） | `minimax_h3_sol_vae_fp16.safetensors` | 同左 | 同左 |
+| Audio VAE | `minimax_h3_audio_vae_fp32.safetensors` | 同左 | 同左 |
+| LoRA | `minimax_h3_turbo_v4_step600_ema_pruned_comfyui.safetensors`，强度 `0.75`，`fold` | 同左 | 同左 |
+| 量化 | `text=w4a8`、`dit=bf16`、`attn-dense=sol`、`vae-video-dec=fp16` | 同左 | **`dit=int8`**，其余同左（原生 W8A16） |
+| 采样 | `euler` / `4 steps` / `cfg 1.0` / `shift 12/3` | 同左 | 同左 |
+| 显存与加速 | `vram-budget=16gb`，`spark=False` | 同左 | 同左 |
+| 几何 | `0.4mp / 0.5mp / 0.6mp / 0.9mp`（`864×480` 等 32 倍数）、帧数 `124 / 240 / 360`、默认 `73 帧`、`seed 666` | 同左 | 同左 |
+
+**INT8 原生模式（W8A16）**：`dit=int8` 在 V100 内核中直接使用 1-byte INT8 常驻显存（约 18.1 GiB）+ 在线 INT8→FP16 + cuBLASLt FP16 Tensor Core，不需要额外客户端开关。实测 22f DiT 15.63s → 8.79s（-44%），主机 DiT 堆从 36.9 GiB 降至 18.5 GiB；长视频（124f/240f）无速度收益但分块注意力已修复并逐位回归通过。原 `dit=bf16` 与 FP8 预设行为完全不变。
 
 - 预设是**显式可见的配置模板**，不是后台隐式注入：选择后填入 Spec，用户后续修改保持权威；工作台和服务页共用 `app/v100_profile.py` 定义。
 - SolVAE 编码侧张量与标准 FP16 VAE 字节一致（A/B 73 帧视频帧 MD5 全一致、峰值显存均 15.19 GiB），因此编码和解码统一为 SolVAE；`vae-video-dec=fp16` 走原生统一 FP16 路径。

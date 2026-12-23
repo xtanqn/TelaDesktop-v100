@@ -37,19 +37,21 @@ This is not merely an engine swap: the client includes a full V100 (sm70 / 16 GB
 - The companion engine is fixed to `xtanqn/tela-v100` `0.5.25` (sm70 / CUDA 12.8, SolAttn + SolVAE + resident FP8 + `fold_fp8_fast`). Legacy `0.5.20` has been removed from the client and payload; no rollback backup is kept.
 - No system CUDA Toolkit is required for packaging: the engine zip carries `cudart64_12.dll` / `cublasLt64_12.dll`, and `build.ps1` skips duplicate copies in the app root, avoiding ~660 MB of redundancy and potential DLL conflicts.
 
-### Two V100 Presets (Shared by Workbench and Serve Page)
+### Three V100 Presets (Shared by Workbench and Serve Page)
 
-| Preset | `v100-h3-fp8-turbo-4step` (V100 · FP8 · turbo 4-step) | `v100-h3-int8-turbo-4step` (V100 · INT8 · turbo 4-step) |
-|---|---|---|
-| DiT | `minimax_h3_hybrid_fl2va_ref2va_b25-49-fp8_scaled.safetensors` | `minimax_h3_hybrid_fl2va_ref2va_b25-49-int8.safetensors` |
-| Text Encoder | `qwen3vl_32b_minimax_h3_int4_convrot.safetensors` | Same |
-| Video VAE (encode / decode unified) | `minimax_h3_sol_vae_fp16.safetensors` | Same |
-| Audio VAE | `minimax_h3_audio_vae_fp32.safetensors` | Same |
-| LoRA | `minimax_h3_turbo_v4_step600_ema_pruned_comfyui.safetensors`, strength `0.75`, `fold` | Same |
-| Quantization | `text=w4a8`, `dit=bf16`, `attn-dense=sol`, `vae-video-dec=fp16` | Same |
-| Sampling | `euler` / `4 steps` / `cfg 1.0` / `shift 12/3` | Same |
-| VRAM & acceleration | `vram-budget=16gb`, `spark=False` | Same |
-| Geometry | `0.4mp / 0.5mp / 0.6mp / 0.9mp` (`864×480`, etc., multiples of 32), frames `124 / 240 / 360`, default `73`, `seed 666` | Same |
+| Preset | `v100-h3-fp8-turbo-4step` (V100 · FP8 · turbo 4-step) | `v100-h3-int8-turbo-4step` (V100 · INT8 · turbo 4-step, compatibility) | `v100-h3-int8-native-turbo-4step` (V100 · INT8 Native · turbo 4-step) |
+|---|---|---|---|
+| DiT | `minimax_h3_hybrid_fl2va_ref2va_b25-49-fp8_scaled.safetensors` | `minimax_h3_hybrid_fl2va_ref2va_b25-49-int8.safetensors` | Same as INT8 compatibility preset |
+| Text Encoder | `qwen3vl_32b_minimax_h3_int4_convrot.safetensors` | Same | Same |
+| Video VAE (encode / decode unified) | `minimax_h3_sol_vae_fp16.safetensors` | Same | Same |
+| Audio VAE | `minimax_h3_audio_vae_fp32.safetensors` | Same | Same |
+| LoRA | `minimax_h3_turbo_v4_step600_ema_pruned_comfyui.safetensors`, strength `0.75`, `fold` | Same | Same |
+| Quantization | `text=w4a8`, `dit=bf16`, `attn-dense=sol`, `vae-video-dec=fp16` | Same | **`dit=int8`**, rest identical (native W8A16) |
+| Sampling | `euler` / `4 steps` / `cfg 1.0` / `shift 12/3` | Same | Same |
+| VRAM & acceleration | `vram-budget=16gb`, `spark=False` | Same | Same |
+| Geometry | `0.4mp / 0.5mp / 0.6mp / 0.9mp` (`864×480`, etc., multiples of 32), frames `124 / 240 / 360`, default `73`, `seed 666` | Same | Same |
+
+**Native INT8 mode (W8A16)**: on the V100 kernel, `dit=int8` keeps 1-byte INT8 weights resident in VRAM (~18.1 GiB), casts online INT8→FP16, and runs `cuBLASLtMatmul` on Volta FP16 Tensor Cores — no separate client switch is needed. Measured 22f DiT: 15.63s → 8.79s (−44%), DiT host heap 36.9 GiB → 18.5 GiB; long videos (124f / 240f) show no speed gain, but the chunked attention path is fixed and bit-exact regression passes. The original `dit=bf16` and FP8 presets are unchanged.
 
 - Presets are **explicit, visible configuration templates**, not background injections: selecting one fills the Spec, and subsequent user edits remain authoritative. Both the workbench and the serve page share `app/v100_profile.py`.
 - SolVAE's encoder tensors are byte-identical to the standard FP16 VAE (A/B on 73 frames: identical frame MD5, both 15.19 GiB peak VRAM), so encode and decode are unified on SolVAE; `vae-video-dec=fp16` uses the native unified FP16 path.

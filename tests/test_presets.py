@@ -35,6 +35,7 @@ def test_builtin_example_ids_are_stable() -> None:
         "example:image",
         "example:v100-fp8",
         "example:v100-int8",
+        "example:v100-int8-native",
     }
 
 

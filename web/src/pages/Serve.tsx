@@ -578,6 +578,7 @@ function StartPanel({
               <option value="">（不启用 / 官方默认）</option>
               <option value="v100-h3-fp8-turbo-4step">V100 · FP8 · turbo 4步</option>
               <option value="v100-h3-int8-turbo-4step">V100 · INT8 · turbo 4步</option>
+              <option value="v100-h3-int8-native-turbo-4step">V100 · INT8 原生 · turbo 4步</option>
             </Select>
           </Field>
 

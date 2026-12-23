@@ -402,7 +402,7 @@ def test_queue_export_rejects_empty_queue(client_env) -> None:
 def test_presets_api_lists_builtins_and_round_trips(client_env) -> None:
     client, ctx, tmp_path = client_env
     listed = client.get("/api/presets").json()["presets"]
-    assert len([item for item in listed if item["builtin"]]) == 7
+    assert len([item for item in listed if item["builtin"]]) == 8
 
     saved = client.post("/api/presets", json={"id": "mine", "title": "Mine", "spec": {"mode": "t2v"}})
     assert saved.status_code == 200

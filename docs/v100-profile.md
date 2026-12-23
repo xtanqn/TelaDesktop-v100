@@ -32,11 +32,19 @@
   - 显式保留 `attn-dense=sol`，0.5.25 下与默认 Sol 成片一致，便于排查和兼容旧配置。
 - 默认几何：`864x480`、`73 帧`、`seed 666`（历史矩阵常用 `124 帧`，可在工作台调整）
 
-### INT8
+### INT8（兼容模式，`dit=bf16`）
 
 - checkpoint：`E:/models/diffusion_models/minimax_h3_hybrid_fl2va_ref2va_b25-49-int8.safetensors`
 - 其余组件路径与采样固定值同 FP8 预设
-- `vae-video-dec=fp16`（原生统一 FP16 VAE 路径；旧 INT8 矩阵中的 `bf16` 是历史口径）
+- `dit=bf16`：加载时把 INT8 检查点预反量化为 BF16 主机堆（约 36 GiB），走 FP16Safe + FP16 Tensor Core；`vae-video-dec=fp16`（原生统一 FP16 VAE 路径；旧 INT8 矩阵中的 `bf16` 是历史口径）
+
+### INT8 原生（W8A16，`dit=int8`）
+
+- 预设 ID：`v100-h3-int8-native-turbo-4step`，标题「V100 · INT8 原生 · turbo 4步」；checkpoint、LoRA、CLIP、SolVAE、采样与显存预算同 INT8 兼容预设，唯一差异为 `dit=int8`
+- 内核路径：1-byte INT8 权重常驻显存（约 18.1 GiB，resident 提升一倍以上），计算时在线 INT8→FP16 + `cuBLASLtMatmul(CUDA_R_16F, CUBLAS_COMPUTE_32F)` 打满 V100 FP16 Tensor Core；即 **V100 原生 INT8 = W8A16**，无需额外客户端开关
+- 分块注意力：内核 `chunked.cu` 已适配 BSHD 布局的 sm70 Sol-Attn / 稠密 CSR 路径，支持 `qkv_chunk` 自动分块；`TELA_SM70_INT8_TC=0` 可回退旧 `dp4a`，`TELA_SM70_ATTN=off` 可回退旧分块路径
+- 实测口径（864×480，turbo_v4:0.75 fold，4 步 euler，seed 666）：22f DiT 15.63s → **8.79s（-44%）**，DiT 主机内存 36906 MiB → **18506 MiB**；124f / 240f 长视频无速度收益（约 ±4%），但分块路径画面正常、旧路径逐位回归一致；画质与 `dit=bf16` 为 4 步 turbo 数值路径差异（PSNR 约 25 dB），与 `TELA_SM70_INT8_TC=0` 回退逐字节一致
+- 客户端门禁：`validate.py` 已移除 `sm_70 + dit=int8` 阻断（V18），旧 `dit=bf16` 与 FP8 预设不受影响
 
 ## 工作台与服务页关系
 
