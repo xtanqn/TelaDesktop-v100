@@ -1,0 +1,323 @@
+from __future__ import annotations
+
+import json
+import struct
+from pathlib import Path
+
+from app.models import (
+    ModelCatalog,
+    find_model,
+    lora_targets_adaln,
+    missing_models,
+    scan_models,
+)
+from app.spec import prepare_spec
+
+
+def _touch(path: Path, size: int = 16) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x" * size)
+    return path
+
+
+def test_scan_groups_models_by_role(tmp_path: Path) -> None:
+    _touch(tmp_path / "diffusion_models" / "minimax_h3_int4.safetensors")
+    _touch(tmp_path / "vae" / "image_vae.safetensors")
+    _touch(tmp_path / "loras" / "swap.safetensors")
+    catalog = scan_models(tmp_path)
+    assert catalog["count"] == 3
+    assert catalog["roles"]["diffusion"][0]["precision"] == "int4"
+    assert catalog["roles"]["diffusion"][0]["quant"] == "w4a8"
+
+
+def test_find_model_matches_name_and_absolute_path(tmp_path: Path) -> None:
+    model = _touch(tmp_path / "diffusion_models" / "h3.safetensors")
+    catalog = scan_models(tmp_path)
+    assert find_model(catalog, "h3.safetensors", "diffusion")["path"] == str(model)
+    assert find_model(catalog, str(model), "diffusion")["name"] == "h3.safetensors"
+
+
+def test_missing_models_reports_checkpoint_lora_and_vae(tmp_path: Path) -> None:
+    catalog = scan_models(tmp_path)
+    spec, _ = prepare_spec(
+        {
+            "mode": "image-16mp",
+            "model": {
+                "checkpoint": "missing_dit.safetensors",
+                "loras": [{"path": "missing_lora.safetensors"}],
+                "imageVae": "missing_vae.safetensors",
+            },
+        }
+    )
+    missing = missing_models(spec, catalog)
+    fields = {item["field"] for item in missing}
+    assert fields == {"model.checkpoint", "model.loras.0.path", "model.imageVae"}
+
+
+def test_model_catalog_reuses_cache(tmp_path: Path) -> None:
+    catalog = ModelCatalog(lambda: tmp_path)
+    first = catalog.scan()
+    second = catalog.scan()
+    assert first is second
+    _touch(tmp_path / "loras" / "new.safetensors")
+    refreshed = catalog.scan(refresh=True)
+    assert refreshed["count"] == 1
+
+
+def test_scan_merges_secondary_root_and_tags_origin(tmp_path: Path) -> None:
+    primary = tmp_path / "primary"
+    borrowed = tmp_path / "borrowed"
+    _touch(primary / "diffusion_models" / "a.safetensors")
+    _touch(borrowed / "diffusion_models" / "nested" / "b.safetensors")
+    catalog = scan_models([primary, borrowed])
+    assert catalog["root"] == str(primary)
+    assert catalog["roots"] == [str(primary), str(borrowed)]
+    names = [item["name"] for item in catalog["roles"]["diffusion"]]
+    assert names == ["a.safetensors", "b.safetensors"]
+    by_name = {item["name"]: item for item in catalog["roles"]["diffusion"]}
+    assert by_name["a.safetensors"]["isPrimary"] is True
+    assert by_name["b.safetensors"]["isPrimary"] is False
+    assert by_name["b.safetensors"]["root"] == str(borrowed)
+    assert by_name["b.safetensors"]["relPath"] == "diffusion_models/nested/b.safetensors"
+
+
+def test_engine_resolvable_marks_top_level_files_in_every_root(tmp_path: Path) -> None:
+    """The engine searches all configured roots; nested files are not bare-resolvable."""
+    primary = tmp_path / "primary"
+    borrowed = tmp_path / "borrowed"
+    _touch(primary / "text_encoders" / "top.safetensors")
+    _touch(primary / "text_encoders" / "sub" / "deep.safetensors")
+    _touch(borrowed / "text_encoders" / "other.safetensors")
+    catalog = scan_models([primary, borrowed])
+    flags = {i["relPath"]: i["engineResolvable"] for i in catalog["roles"]["text_encoder"]}
+    assert flags["text_encoders/top.safetensors"] is True
+    assert flags["text_encoders/sub/deep.safetensors"] is False
+    # The engine searches COMFYUI_MODELS too, so top-level files there count.
+    assert flags["text_encoders/other.safetensors"] is True
+
+
+def test_model_roots_normalize_comfyui_and_dedupe_symlink(tmp_path: Path) -> None:
+    from app.config import SettingsStore, normalize_comfy_models_path
+
+    comfy = tmp_path / "ComfyUI" / "models"
+    (comfy / "diffusion_models").mkdir(parents=True)
+    assert normalize_comfy_models_path(tmp_path / "ComfyUI") == comfy
+    assert normalize_comfy_models_path(comfy) == comfy
+    assert normalize_comfy_models_path(tmp_path / "ComfyUI" / "models" / ".." / "models") == (
+        tmp_path / "ComfyUI" / "models"
+    )
+
+    primary = tmp_path / "primary"
+    (primary / "diffusion_models").mkdir(parents=True)
+    settings = SettingsStore(tmp_path / "settings.json")
+    settings.update({"paths": {"models": str(primary), "comfyui": str(tmp_path / "ComfyUI")}})
+    roots = settings.model_roots()
+    assert roots == [primary, comfy]
+    # Configuring the same physical directory through root alias must dedupe.
+    settings.update({"paths": {"models": str(comfy), "comfyui": str(comfy)}})
+    assert settings.model_roots() == [comfy]
+
+
+def test_missing_models_accepts_bare_component_names_from_configured_roots(tmp_path: Path) -> None:
+    primary = tmp_path / "primary"
+    borrowed = tmp_path / "borrowed"
+    _touch(borrowed / "text_encoders" / "te.safetensors")
+    _touch(borrowed / "vae" / "vae.safetensors")
+    catalog = scan_models([primary, borrowed])
+    spec, _ = prepare_spec(
+        {
+            "mode": "t2v",
+            "model": {
+                "checkpoint": "missing.safetensors",
+                "textEncoder": "te.safetensors",
+                "videoVaeDecode": "vae.safetensors",
+            },
+        }
+    )
+    missing = missing_models(spec, catalog)
+    fields = {item["field"] for item in missing}
+    assert "model.textEncoder" not in fields
+    assert "model.videoVaeDecode" not in fields
+
+
+def test_engine_loadable_flags_dit_without_adaln_table(tmp_path: Path) -> None:
+    """A schema-less header must not be reported as a broken checkpoint.
+
+    tela needs ``adaln_t_table``; ComfyUI exports carry ``time_embedder`` and
+    ``comfy_quant`` instead. Files whose header cannot be parsed stay unknown.
+    """
+    tela_dir = tmp_path / "tela"
+    comfy_dir = tmp_path / "comfy"
+    tela_dir.mkdir()
+    comfy_dir.mkdir()
+
+    def write(path: Path, keys: list[str], quant: dict | None = None) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        entries = {k: {"dtype": "F16", "shape": [1], "data_offsets": [0, 2]} for k in keys}
+        payload = b"\0\0"
+        if quant is not None:
+            raw_quant = json.dumps(quant).encode()
+            # Data region holds the 2 zero bytes for the dummy tensor, then the
+            # comfy_quant JSON that the probe has to read.
+            entries["blocks.0.attn.qkv_proj.comfy_quant"] = {
+                "dtype": "U8",
+                "shape": [len(raw_quant)],
+                "data_offsets": [2, 2 + len(raw_quant)],
+            }
+            payload = b"\0\0" + raw_quant
+        header = json.dumps(entries).encode()
+        path.write_bytes(struct.pack("<Q", len(header)) + header + payload)
+
+    good_quant = {"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": 256}
+    bad_quant = {"format": "int8_tensorwise", "orig_dtype": "torch.bfloat16", "per_row": True}
+
+    write(tela_dir / "diffusion_models" / "good.safetensors", ["adaln_t_table", "blocks.0.attn.qkv_proj.weight"])
+    write(comfy_dir / "diffusion_models" / "bad.safetensors", ["model.diffusion_model.time_embedder.weight"])
+    # Right tensor layout but a quant scheme tela rejects (Sulphur_3's shape).
+    write(
+        comfy_dir / "diffusion_models" / "sulphur.safetensors",
+        ["adaln_t_table", "blocks.0.attn.qkv_proj.weight"],
+        quant=bad_quant,
+    )
+    write(
+        comfy_dir / "diffusion_models" / "convrot.safetensors",
+        ["adaln_t_table", "blocks.0.attn.qkv_proj.weight"],
+        quant=good_quant,
+    )
+    (comfy_dir / "diffusion_models").mkdir(parents=True, exist_ok=True)
+    (comfy_dir / "diffusion_models" / "junk.safetensors").write_bytes(b"not a safetensors file")
+
+    catalog = scan_models([tela_dir, comfy_dir])
+    flags = {i["name"]: i.get("engineLoadable") for i in catalog["roles"]["diffusion"]}
+    assert flags["good.safetensors"] is True
+    assert flags["bad.safetensors"] is False
+    # Passing the tensor-layout test is not enough: the quant descriptor matters.
+    assert flags["sulphur.safetensors"] is False
+    assert flags["convrot.safetensors"] is True
+    assert flags["junk.safetensors"] is None
+
+
+def test_unpruned_comfy_checkpoint_is_loadable(tmp_path: Path) -> None:
+    """Comfy-Org's unpruned H3 set loads from tela 0.5.21 (rank-8 AdaLN).
+
+    The engine's probe is "no ``adaln_t_table`` + a full ``time_embedder``"
+    plus the non-block tensors a complete checkpoint carries. A partial export
+    with only ``time_embedder`` must stay unsupported.
+    """
+    root = tmp_path / "models"
+
+    def write(path: Path, keys: list[str]) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        entries = {k: {"dtype": "F16", "shape": [1], "data_offsets": [0, 2]} for k in keys}
+        header = json.dumps(entries).encode()
+        path.write_bytes(struct.pack("<Q", len(header)) + header + b"\0\0")
+
+    write(
+        root / "diffusion_models" / "unpruned.safetensors",
+        [
+            "model.diffusion_model.time_embedder.proj_in.weight",
+            "model.diffusion_model.token_refiner.final_norm.weight",
+            "model.diffusion_model.condition_proj.weight",
+        ],
+    )
+    write(
+        root / "diffusion_models" / "partial.safetensors",
+        ["model.diffusion_model.time_embedder.proj_in.weight"],
+    )
+
+    catalog = scan_models(root)
+    entries = {item["name"]: item for item in catalog["roles"]["diffusion"]}
+    assert entries["unpruned.safetensors"]["ditLayout"] == "unpruned"
+    assert entries["unpruned.safetensors"]["engineLoadable"] is True
+    assert entries["partial.safetensors"]["ditLayout"] == "unsupported"
+    assert entries["partial.safetensors"]["engineLoadable"] is False
+
+
+def test_lora_targets_adaln_reads_only_the_header(tmp_path: Path) -> None:
+    """AdaLN-targeting LoRAs cannot fold onto an unpruned checkpoint."""
+    root = tmp_path / "loras"
+    root.mkdir()
+
+    def write(name: str, keys: list[str]) -> Path:
+        path = root / name
+        entries = {k: {"dtype": "F16", "shape": [1], "data_offsets": [0, 2]} for k in keys}
+        header = json.dumps(entries).encode()
+        path.write_bytes(struct.pack("<Q", len(header)) + header + b"\0\0")
+        return path
+
+    adaln = write("adaln.safetensors", ["blocks.0.adaln_proj.linear.lora_A.weight"])
+    plain = write("plain.safetensors", ["blocks.0.attn.qkv_proj.lora_A.weight"])
+    assert lora_targets_adaln(adaln) is True
+    assert lora_targets_adaln(plain) is False
+    assert lora_targets_adaln(root / "missing.safetensors") is None
+
+
+def test_absolute_path_still_returns_catalog_metadata(tmp_path: Path) -> None:
+    """find_model must not replace a catalog entry with a bare synthetic dict.
+
+    Losing ``engineLoadable`` here silently disabled the unloadable-checkpoint
+    rule for every absolute path the dropdown writes.
+    """
+    root = tmp_path / "root"
+    _touch(root / "diffusion_models" / "dit.safetensors")
+    catalog = scan_models(root)
+    item = find_model(catalog, str(root / "diffusion_models" / "dit.safetensors"), "diffusion")
+    assert item is not None
+    assert item["relPath"] == "diffusion_models/dit.safetensors"
+    assert item["isPrimary"] is True
+    assert "engineResolvable" in item
+
+
+def test_primary_root_wins_when_both_roots_share_a_name(tmp_path: Path) -> None:
+    primary = tmp_path / "primary"
+    borrowed = tmp_path / "borrowed"
+    _touch(primary / "diffusion_models" / "same.safetensors")
+    _touch(borrowed / "diffusion_models" / "same.safetensors")
+    catalog = scan_models([primary, borrowed])
+    first = catalog["roles"]["diffusion"][0]
+    assert first["root"] == str(primary)
+    assert find_model(catalog, "same.safetensors", "diffusion")["root"] == str(primary)
+
+
+def test_scan_keeps_duplicate_roots_out(tmp_path: Path) -> None:
+    _touch(tmp_path / "vae" / "v.safetensors")
+    catalog = scan_models([tmp_path, tmp_path, ""])
+    assert catalog["roots"] == [str(tmp_path)]
+    assert catalog["count"] == 1
+
+
+def test_nested_relative_checkpoint_is_not_engine_resolvable(tmp_path: Path) -> None:
+    """The engine joins the value onto <root>/<role dir> without recursing."""
+    nested = _touch(tmp_path / "diffusion_models" / "minimax" / "h3.safetensors")
+    catalog = scan_models(tmp_path)
+    spec, _ = prepare_spec({"mode": "t2v", "model": {"checkpoint": "h3.safetensors"}})
+    missing = missing_models(spec, catalog)
+    assert [item["reason"] for item in missing] == ["relative"]
+
+    # The absolute path is what the dropdown now writes, and it resolves.
+    spec, _ = prepare_spec({"mode": "t2v", "model": {"checkpoint": str(nested)}})
+    assert missing_models(spec, catalog) == []
+
+
+def test_scan_groups_latent_upscaler_models(tmp_path: Path) -> None:
+    name = "minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors"
+    _touch(tmp_path / "latent_upscale_models" / name)
+    catalog = scan_models(tmp_path)
+
+    assert catalog["roles"]["latent_upscaler"][0]["name"] == name
+    assert catalog["roles"]["latent_upscaler"][0]["role"] == "latent_upscaler"
+    assert catalog["roleLabels"]["latent_upscaler"] == "潜空间放大器"
+
+
+def test_top_level_file_in_secondary_root_is_engine_resolvable(tmp_path: Path) -> None:
+    """The engine searches COMFYUI_MODELS too, so a bare top-level name works."""
+    primary = tmp_path / "primary"
+    borrowed = tmp_path / "borrowed"
+    primary.mkdir()
+    external = _touch(borrowed / "diffusion_models" / "h3.safetensors")
+    catalog = scan_models([primary, borrowed])
+    spec, _ = prepare_spec({"mode": "t2v", "model": {"checkpoint": "h3.safetensors"}})
+    assert missing_models(spec, catalog) == []
+
+    spec, _ = prepare_spec({"mode": "t2v", "model": {"checkpoint": str(external)}})
+    assert missing_models(spec, catalog) == []

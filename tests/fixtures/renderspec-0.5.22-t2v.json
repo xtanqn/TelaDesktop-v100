@@ -1,0 +1,20 @@
+{
+  "cfg": 1.0,
+  "frames": 10,
+  "height": 320,
+  "model": "minimax_h3_hybrid_fl2va_ref2va_b25-49-int4.safetensors",
+  "options": [
+    "models=F:\\Workspace\\tela-models",
+    "checkpoint=F:\\Workspace\\tela-models\\diffusion_models\\minimax_h3_hybrid_fl2va_ref2va_b25-49-int4.safetensors",
+    "lora=none",
+    "steps=4",
+    "sampler=euler",
+    "audio=none",
+    "preview=off"
+  ],
+  "prompt": "A red ball on a plain white table, static product shot.",
+  "seed": 42,
+  "size": "320x320",
+  "tela_version": "0.5.22",
+  "width": 320
+}

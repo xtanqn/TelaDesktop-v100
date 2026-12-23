@@ -1,0 +1,7 @@
+# Python runtime dependencies for Tela Desktop.
+fastapi>=0.115,<1
+uvicorn>=0.32,<1
+httpx>=0.27,<1
+# SOCKS proxy support for the model downloader (httpx imports it lazily).
+socksio>=0.1,<2
+pywebview>=6.2,<7

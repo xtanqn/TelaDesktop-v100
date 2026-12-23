@@ -1,0 +1,35 @@
+# PyInstaller Windows version resource template.
+# build.ps1 substitutes @APP_VERSION@ / @APP_VERSION4@ and writes build\version_info.txt.
+
+VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers=@APP_VERSION_TUPLE@,
+    prodvers=@APP_VERSION_TUPLE@,
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0),
+  ),
+  kids=[
+    StringFileInfo(
+      [
+        StringTable(
+          '080404b0',
+          [
+            StringStruct('CompanyName', 'Tela Desktop Project'),
+            StringStruct('FileDescription', 'Tela Desktop workbench'),
+            StringStruct('FileVersion', '@APP_VERSION@'),
+            StringStruct('InternalName', 'TelaDesktop'),
+            StringStruct('LegalCopyright', 'Copyright (c) 2026 Tela Desktop Project'),
+            StringStruct('OriginalFilename', 'TelaDesktop.exe'),
+            StringStruct('ProductName', 'Tela Desktop'),
+            StringStruct('ProductVersion', '@APP_VERSION@'),
+          ],
+        )
+      ]
+    ),
+    VarFileInfo([VarStruct('Translation', [2052, 1200])]),
+  ],
+)

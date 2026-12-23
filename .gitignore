@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Local app data / build artifacts
+.devdata/
+build/
+dist/
+.tmp/
+*.log
+*.spec.bak
+
+# Frontend
+web/node_modules/
+web/dist/
+web/.vite/
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
