@@ -17,12 +17,70 @@ llama.cpp / FFmpeg，以及**你主动使用云端提示词助手 / 素材理解
 工作台提示词卡片有可搜索的片段库，配音页有按 `--dub` 规范改写现有描述的 AI 优化；服务页 `#/serve`
 可启动 / 停止 `tela serve`、查看 `/health`、释放显存并浏览端点。
 
-- 当前版本：`0.13.102`（V100 sm70 专版分支；官方基线为 `0.13.0`）（0.10.0 交付提示词库 C07 / RefMod F05；0.10.1 补任务详情采样预览并居中；0.10.2 新增素材槽「从作品库选」与提示词助手「素材理解」；0.11.0 把受管引擎升级到 tela 0.5.22，并一并交付引擎适配复核修复、故事板串接、`:prompt`、RenderSpec 复现/回放、guidance/slg/dial、`--extend` 续写与 `--dub` 配音；0.12.0 接入 tela 0.5.20+ 的 SelfLift 两段式 `--latent-upscaler`，新增规则 33 `V33`；0.12.1 把任务详情采样预览升级为 tela 0.5.22 的 TAEH3 实时预览，支持 ANSI / Kitty 双通道与可下载解码器，同版本重打包修复 SOCKS / 无 scheme 代理导致的下载失败；0.12.2 支持 tela 0.5.21+ 直接加载未剪枝 Comfy-Org H3 检查点，含布局探测、引擎版本门、`quant.dit` 自动对齐与入队前拦截，并在同版本重打包中补 `--dub` 配音提示词规范与配音页 AI 优化；0.13.0 交付局部重绘 / FaceFix：`#/tools/inpaint` 独立工具页、`app/inpaint.py`、规则 34 `V34` 与 `POST /api/inpaint/mask`，`inpaint` 退出工作台模式选择器）
+- 当前版本：`0.16.0`（V100 sm70 专版分支；已全量对齐上游 TelaDesktop `0.16.0`，并保留 V100 定制层；历史演进见 [`docs/history.md`](docs/history.md)）
 - 平台：Windows 10/11 x64（NVIDIA RTX 30/40/50 系 `sm_86` / `sm_89` / `sm_120` / `sm_121`；Tesla V100 `sm_70` 需 V100 专版内核，详见 [`docs/v100-profile.md`](docs/v100-profile.md)）
 - 形态：单实例桌面进程，WebView2 窗口 + 本地 FastAPI，SPA 与 API 同源
 
 页面级使用说明（工作台、队列、引擎更新、客户端自更新、启动排障、已知限制）见
 [`docs/usage.md`](docs/usage.md)；本地 API 的完整端点表见 [`docs/api.md`](docs/api.md)。
+
+## V100 专版适配一览
+
+本分支不是简单换一个内核路径，而是在客户端层围绕 **Tesla V100（sm70 / 16 GB）** 做了完整的配置、模型、素材与进程管理适配。详细口径见 [`docs/v100-profile.md`](docs/v100-profile.md)，交付与验证记录见 [`docs/history.md`](docs/history.md)。
+
+### 硬件识别与 V100 专版模式
+
+- `sm_70` 被识别为 **V100 专版模式**，readiness 为 `warn` 而非 `block`；总览页专版提示卡展示 B 站作者链接（`.readiness-link` 适配三套主题）。
+- 官方 RTX 架构（`sm_86 / sm_89 / sm_120 / sm_121`）保持上游原有行为；`sm_70` 禁止 `dit=int8`、`nvfp4`、`attn=fp4`，`tela doctor --json` 的 `support=untested` 视为警告不阻断。
+- 配套内核固定为 `xtanqn/tela-v100` 的 `0.5.25`（sm70 / CUDA 12.8，SolAttn + SolVAE + FP8 常驻 + `fold_fp8_fast`）；旧 `0.5.20` 已从客户端与 payload 移除，不保留回滚备份。
+- 打包时无需系统 CUDA Toolkit：引擎 zip 自带 `cudart64_12.dll` / `cublasLt64_12.dll`，`build.ps1` 检测到后会跳过根目录重复复制，避免 660 MB 冗余与潜在 DLL 冲突。
+
+### 两套 V100 预设（工作台与服务页共用）
+
+| 预设 | `v100-h3-fp8-turbo-4step`（V100 · FP8 · turbo 4步） | `v100-h3-int8-turbo-4step`（V100 · INT8 · turbo 4步） |
+|---|---|---|
+| DiT | `minimax_h3_hybrid_fl2va_ref2va_b25-49-fp8_scaled.safetensors` | `minimax_h3_hybrid_fl2va_ref2va_b25-49-int8.safetensors` |
+| Text Encoder | `qwen3vl_32b_minimax_h3_int4_convrot.safetensors` | 同左 |
+| Video VAE（编码 / 解码统一） | `minimax_h3_sol_vae_fp16.safetensors` | 同左 |
+| Audio VAE | `minimax_h3_audio_vae_fp32.safetensors` | 同左 |
+| LoRA | `minimax_h3_turbo_v4_step600_ema_pruned_comfyui.safetensors`，强度 `0.75`，`fold` | 同左 |
+| 量化 | `text=w4a8`、`dit=bf16`、`attn-dense=sol`、`vae-video-dec=fp16` | 同左 |
+| 采样 | `euler` / `4 steps` / `cfg 1.0` / `shift 12/3` | 同左 |
+| 显存与加速 | `vram-budget=16gb`，`spark=False` | 同左 |
+| 几何 | `0.4mp / 0.5mp / 0.6mp / 0.9mp`（`864×480` 等 32 倍数）、帧数 `124 / 240 / 360`、默认 `73 帧`、`seed 666` | 同左 |
+
+- 预设是**显式可见的配置模板**，不是后台隐式注入：选择后填入 Spec，用户后续修改保持权威；工作台和服务页共用 `app/v100_profile.py` 定义。
+- SolVAE 编码侧张量与标准 FP16 VAE 字节一致（A/B 73 帧视频帧 MD5 全一致、峰值显存均 15.19 GiB），因此编码和解码统一为 SolVAE；`vae-video-dec=fp16` 走原生统一 FP16 路径。
+- 0.5.25 在 V100 上默认 `dense=sol, sparse=sol`，`--spark on` 会被绕过并告警；真正 Spark 路径是 sm70 软件模拟 INT8 MMA，明显慢于 Sol，因此预设中 `spark` 恒为 `False`。
+- 预设路径已改为可移植裸文件名，并按 `TELA_MODELS` / `COMFYUI_MODELS` 多根解析，同时自动迁移旧 `E:/models/...` 绝对路径。
+
+### 默认模型与组件选择
+
+- 资产页「设为默认」写回 `settings.modelDefaults`：`diffusion`、`text_encoder`、`vae`（默认视频 VAE · 编码）、`videoVaeDecode`（默认视频 VAE · 解码）、`audioVae`、`lora`、`latent_upscaler`；视频 VAE 使用角色下拉，不会一次覆盖三个 VAE 角色。
+- 工作台参数面板对**官方预设与 V100 预设始终显示**四个组件选择：`text encoder`、`video VAE（编码）`、`video VAE decode`、`audio VAE`，首项为「（未指定 / 引擎默认）」。
+- 从 V100 切回官方预设时，四个组件自动重置为资产页 `modelDefaults` 对应模型，checkpoint / LoRA / 采样等其余 UI 选择保持不变；`resolveModelValue()` 把绝对路径映射回下拉选项值，避免重复项并保留缺失提示。
+- **极简生成** `GET /api/minimal/profile` 优先读取这些默认模型（名称 / 相对路径 / 绝对路径 / 解析后路径均可匹配）；V100 下继承预设的采样、量化、LoRA 强度与显存预算，但**步数固定 8 步（5+3 SelfLift）**，不覆盖用户已选模型。
+
+### 素材库上传与输出目录
+
+- 应用默认输出目录为同目录下的 `output`，缓存目录为 `output/temp`（引擎 `TELA_CACHE` 与 spill 默认落在此处）；目录不存在时自动创建。
+- 新增 `input` 素材目录：素材库同时扫描 `input` 与 `output`——`input` 为上传素材与手动放入的参考素材（卡片标记「素材」），`output` 为生成成品（保持成品语义）。
+- 作品库页顶部提供**上传入口**，文件直接保存到 `input` 并立即入库；工作台素材选择直接使用入库路径，不再复制一份素材文件。作品库页与工作台「从作品库选」均支持按来源筛选，默认按创建日期分组。
+- 冷启动默认输出名模板为 `{mode}_{seed}_{time}`，避免同模式同 seed 重复渲染覆盖旧成品。
+
+### 进程常驻（热启动）与自定义端口
+
+- 工作台提供「进程常驻（热启动）」开关，默认关闭；开启后任务通过内部 `tela serve` 的 `/v1/videos` 执行，连续任务复用同一引擎进程。
+- **单一端口来源**：服务页端口与工作台热启动共用 `settings.serve.port`（默认 `8765`）。服务页修改端口失焦即保存，启动服务前/成功后也会写回配置；工作台每次热启动动态读取该端口，端口变化会重启常驻 serve，无需重启客户端。旧 `workbench.hotStartPort`（8766）已移除。
+- **模型身份指纹**覆盖 checkpoint、LoRA 路径与强度、`quant.dit`、`quant.text`、`quant.vae-video-dec`、text encoder / VAE 路径、`vram-budget`、GPU 与 spark；指纹不变时只改 prompt / seed / 分辨率 / 帧数 / steps / sampler / cfg / shift 不重新加载 DiT；变化时自动停止旧进程并按新配置启动。
+- 工作台热启动与服务页手动 serve **互斥**，同一时刻只允许一个常驻引擎；故事板、RefMod、Replay 不走热启动，保留冷启动路径。
+- 服务页 `#/serve` 可指定端口、局域网监听（带二次确认）、查看 `/health`、释放显存并浏览端点；当前 0.5.25 内核的 serve 常驻任务无实时预览图（0.5.26 的服务端预览接口尚未回移）。
+
+### V100 已知限制与后续
+
+- 冷启动支持 TAEH3 实时预览（ANSI / Kitty 双通道，缺解码器回退线性估算）；热启动 serve 无预览。
+- `--spectral on` 已接入并在 V100 验证，`speed` 模式待测；`--extend`、LiteCa、TaoMate-RefVSR、Ideogram4 等 0.5.25 能力尚未在 V100 完成端到端实机回归，逐项状态见 [`docs/v100-profile.md`](docs/v100-profile.md)。
+- 内核侧不支持 ComfyUI `asym_w4a8_int8` 4-bit codebook 检查点与 E 盘 Singularity v2 FP8 的 FP8 AdaLN 投影；请使用两套预设中的 hybrid FP8 / INT8 检查点。
 
 ## 界面预览
 
@@ -141,36 +199,27 @@ pnpm build
 
 ## 打包与构建
 
+V100 分支已移除 NSIS 安装包流程，发布形态只有 onedir 目录版 `dist\TelaDesktop`。
+
 ```powershell
-.\build.ps1                                  # 前端 + 应用 + NSIS 安装包
-.\build.ps1 -SkipWeb                         # 复用 web\dist
-.\build.ps1 -SkipApp                         # 复用 dist\TelaDesktop，只重打安装包
-.\build.ps1 -EngineDir "F:\Workspace\tela-windows-x86_64"  # 内置该 tela 引擎
-.\build.ps1 -NoInstaller                     # 只出 dist\TelaDesktop
-.\build.ps1 -Clean                           # 清理后重建
+.\build.ps1 -Version 0.16.0 -SkipWeb `
+  -PythonExe "C:\flash-attention-v100-25.11\python-3.12.10\python.exe" `
+  -EngineDir "<解压后的 tela-v100-windows-x86_64-cu128-sm70 目录>"
 ```
 
-产物：
+常用参数：
 
-- `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版
-- `dist\TelaDesktop-Setup-<version>.exe` —— NSIS 安装包
-- `F:\TelaStudio-发布\...` —— 工作区外的发布副本（便于直接双击安装，可用
-  `TELASTUDIO_RELEASE_DIR` 覆盖）
+- `-SkipWeb`：复用现有 `web\dist`；`-SkipApp`：复用现有 `dist\TelaDesktop`，只做资产校验与冒烟。
+- `-EngineDir <tela目录>`：把完整官方布局引擎（`bin/`、`assets/`、`presets/`、`include/`、`lib/` + 合规文件）打进 `engines\tela\versions\0.5.25`；`build.ps1` 会校验 `assets/h3-act-scales.safetensors` 等校准文件与 `qwen2-tokenizer/vocab.json`、`presets/default.txt`。
+- `-Clean`：清理 `build\` 与 `dist\` 后重建。V100 分支不再有 `-NoInstaller` 与 NSIS 相关参数。
 
 说明：
 
-- `build.ps1` 会校验 `-Version`、`app/__init__.py`、`web/package.json` 三处版本一致，
-  并生成 PyInstaller 版本资源 `build\version_info.txt`。改版本时四处（含 NSIS 的
-  `APP_VERSION` / `APP_VERSION4`）一起改。
-- 不传 `-EngineDir` 时安装包不内置引擎（约 20 MB），首次启动在「设置 → 引擎」下载。
-- 传入 `-EngineDir` 时会把整个引擎复制到 `build\payload\engines\tela\versions\<ver>`，
-  安装包提供「内置 tela 引擎」可选组件。
-- `installer\installer.nsi` 与 `build.ps1` 必须保持 **UTF-8 with BOM**。
-- 当前沙箱环境下 makensis 直接从工作区运行会报 mmap / 输出文件错误；构建脚本会把
-  NSIS 复制到系统临时目录后运行，产物仍输出到 `dist\`。
+- `build.ps1` 校验 `-Version`、`app/__init__.py`、`web/package.json` 三处版本一致，并生成 `build\version_info.txt`。
+- 引擎 zip 自带 `cudart64_12.dll` / `cublasLt64_12.dll` 时，脚本自动跳过根目录重复复制（避免 660 MB 冗余）；仅旧版裸 `tela.exe` 布局才从 CUDA Toolkit 补齐。
+- 打包后会执行 `--smoke-test`，并对 dist 内核跑 `doctor --json` 断言 `assets.presets` 非空。
 - 构建前先关闭正在运行的 `TelaDesktop.exe`，否则删除 `dist\TelaDesktop` 时日志文件被占用。
-- `dist\`、`build\`、`web\dist\`、`.devdata\`、`web\node_modules\` 都是生成物，已在
-  `.gitignore` 中，不要手改。
+- `dist\`、`build\`、`web\dist\`、`.devdata\`、`web\node_modules\` 都是生成物，已在 `.gitignore` 中，不要手改。
 
 ## 目录与数据
 
@@ -293,7 +342,7 @@ DiT 支持两种格式：剪枝检查点（含 `adaln_t_table`），以及 tela 
 
 | 状态 | 功能 |
 | --- | --- |
-| ✅ | NSIS 按用户安装 / 卸载，自定义目录、快捷方式，卸载可保留用户数据 |
+| ✅ | onedir 免安装目录版（V100 分支已移除 NSIS）；用户数据保存在应用同目录，可随包携带或清理 |
 | ✅ | 首次启动向导（硬件 → 引擎 → 路径 → 完成；可跳过、可从设置重跑） |
 | ✅ | GPU / 显存 / 驱动 / 计算能力 / CUDA 上限 / 内存检测，`tela doctor --json` 映射 |
 | ✅ | 单实例桌面外壳，WebView2 失败时降级到默认浏览器 |

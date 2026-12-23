@@ -26,6 +26,64 @@ Currently wired CLI capabilities are `render` (including full-storyboard renderi
 
 The built-in engine uses the upstream-compatible `bin/` layout (`engines/tela/versions/0.5.25/bin/tela.exe`), which the client detects automatically via `find_engine_exe()` — no `state.json` or manual configuration is needed. CUDA 12 runtime DLLs are carried inside the engine's `bin/` directory; there are no duplicate DLLs in the app root. The client Apache-2.0 license and the engine's BUSL-1.1 license / third-party notices are both included in the one-click package.
 
+## V100-Specific Adaptations
+
+This is not merely an engine swap: the client includes a full V100 (sm70 / 16 GB) adaptation layer covering presets, default models, asset upload, process residency, and port management. See [`docs/v100-profile.md`](docs/v100-profile.md) for the operating spec and [`docs/history.md`](docs/history.md) for delivery records.
+
+### Hardware Detection and V100 Mode
+
+- `sm_70` is recognized as **V100 dedicated mode** with readiness `warn` rather than `block`; the overview banner's author link (`.readiness-link`) is styled to match all three themes.
+- Official RTX architectures (`sm_86 / sm_89 / sm_120 / sm_121`) retain upstream behavior. `sm_70` forbids `dit=int8`, `nvfp4`, and `attn=fp4`; `support=untested` from `tela doctor --json` is treated as a warning, not a blocker.
+- The companion engine is fixed to `xtanqn/tela-v100` `0.5.25` (sm70 / CUDA 12.8, SolAttn + SolVAE + resident FP8 + `fold_fp8_fast`). Legacy `0.5.20` has been removed from the client and payload; no rollback backup is kept.
+- No system CUDA Toolkit is required for packaging: the engine zip carries `cudart64_12.dll` / `cublasLt64_12.dll`, and `build.ps1` skips duplicate copies in the app root, avoiding ~660 MB of redundancy and potential DLL conflicts.
+
+### Two V100 Presets (Shared by Workbench and Serve Page)
+
+| Preset | `v100-h3-fp8-turbo-4step` (V100 · FP8 · turbo 4-step) | `v100-h3-int8-turbo-4step` (V100 · INT8 · turbo 4-step) |
+|---|---|---|
+| DiT | `minimax_h3_hybrid_fl2va_ref2va_b25-49-fp8_scaled.safetensors` | `minimax_h3_hybrid_fl2va_ref2va_b25-49-int8.safetensors` |
+| Text Encoder | `qwen3vl_32b_minimax_h3_int4_convrot.safetensors` | Same |
+| Video VAE (encode / decode unified) | `minimax_h3_sol_vae_fp16.safetensors` | Same |
+| Audio VAE | `minimax_h3_audio_vae_fp32.safetensors` | Same |
+| LoRA | `minimax_h3_turbo_v4_step600_ema_pruned_comfyui.safetensors`, strength `0.75`, `fold` | Same |
+| Quantization | `text=w4a8`, `dit=bf16`, `attn-dense=sol`, `vae-video-dec=fp16` | Same |
+| Sampling | `euler` / `4 steps` / `cfg 1.0` / `shift 12/3` | Same |
+| VRAM & acceleration | `vram-budget=16gb`, `spark=False` | Same |
+| Geometry | `0.4mp / 0.5mp / 0.6mp / 0.9mp` (`864×480`, etc., multiples of 32), frames `124 / 240 / 360`, default `73`, `seed 666` | Same |
+
+- Presets are **explicit, visible configuration templates**, not background injections: selecting one fills the Spec, and subsequent user edits remain authoritative. Both the workbench and the serve page share `app/v100_profile.py`.
+- SolVAE's encoder tensors are byte-identical to the standard FP16 VAE (A/B on 73 frames: identical frame MD5, both 15.19 GiB peak VRAM), so encode and decode are unified on SolVAE; `vae-video-dec=fp16` uses the native unified FP16 path.
+- On 0.5.25, V100 defaults to `dense=sol, sparse=sol`, and `--spark on` is bypassed with a warning. The real Spark path on sm70 uses software-emulated INT8 MMA and is much slower than Sol, so `spark` is always `False` in the presets.
+- Preset paths are portable bare filenames resolved against `TELA_MODELS` / `COMFYUI_MODELS` multi-roots; legacy `E:/models/...` absolute paths are migrated automatically.
+
+### Default Models and Component Selection
+
+- **Set as default** on the Assets page writes `settings.modelDefaults`: `diffusion`, `text_encoder`, `vae` (default video VAE · encode), `videoVaeDecode` (default video VAE · decode), `audioVae`, `lora`, and `latent_upscaler`. The video VAE uses a role dropdown so one file does not overwrite all three VAE roles at once.
+- The workbench parameter panel **always shows** four component selects for both official and V100 presets: `text encoder`, `video VAE (encode)`, `video VAE decode`, and `audio VAE`, with a first option of `(unspecified / engine default)`.
+- Switching from a V100 preset back to an official preset resets those four fields to the corresponding `modelDefaults` assets while keeping checkpoint / LoRA / sampling selections intact. `resolveModelValue()` maps absolute paths back to dropdown option values, avoiding duplicate entries and preserving missing-file hints.
+- **Minimal generation** `GET /api/minimal/profile` prefers these default models (matching names, relative paths, absolute paths, or resolved paths). Under V100 it inherits the preset's sampling, quantization, LoRA strength, and VRAM budget, but **keeps 8 steps (5+3 SelfLift)** and never overrides the user's selected models.
+
+### Asset Library Upload and Output Directory
+
+- The default output directory is `output` next to the app, and the cache directory is `output/temp` (`TELA_CACHE` and spill default here); both are created automatically.
+- A dedicated `input` asset directory is added: the library scans both `input` and `output` — `input` holds uploaded and manually placed reference assets (marked "Asset"), while `output` holds generated results (retaining result semantics).
+- The library page has an **upload button** at the top; files are saved directly into `input` and indexed immediately. Workbench asset selection uses the indexed path directly without copying the file again. Both the library page and "Pick from library" support source filtering, grouped by creation date by default.
+- The cold-start output name template defaults to `{mode}_{seed}_{time}`, preventing repeated renders with the same mode and seed from overwriting earlier outputs.
+
+### Process Residency (Hot Start) and Custom Port
+
+- The workbench has a **Process Residency (Hot Start)** switch, off by default. When enabled, jobs run through an internal `tela serve` via `/v1/videos`, reusing one engine process across consecutive jobs.
+- **Single port source of truth**: the serve page and workbench hot start share `settings.serve.port` (default `8765`). Editing the port on the serve page saves on blur and before/after service startup; the workbench reads the port dynamically on each hot-start decision and restarts the resident serve if it changes, without restarting the client. The old `workbench.hotStartPort` (`8766`) has been removed.
+- **Model identity fingerprint** covers checkpoint, LoRA path/strength, `quant.dit`, `quant.text`, `quant.vae-video-dec`, text encoder / VAE paths, `vram-budget`, GPU, and spark. When the fingerprint is unchanged, changing only prompt / seed / resolution / frames / steps / sampler / cfg / shift does not reload DiT; when it changes, the old resident process is stopped and restarted with the new configuration.
+- Workbench hot start and the manual serve page are **mutually exclusive** — only one resident engine process may exist at a time. Storyboard, RefMod, and Replay always use the cold-start path.
+- The `#/serve` console supports a custom port, LAN listening (with confirmation), `/health` status, VRAM freeing, and endpoint browsing. The 0.5.25 engine does not provide sampling preview images for resident serve jobs (upstream 0.5.26's server-side preview endpoint has not been backported).
+
+### V100 Known Limitations and Follow-ups
+
+- Cold-start renders support TAEH3 live preview (ANSI / Kitty, falling back to linear estimation when the decoder is absent); resident serve jobs do not.
+- `--spectral on` is wired and verified on V100; `speed` mode is pending. `--extend`, LiteCa, TaoMate-RefVSR, Ideogram4, and other 0.5.25 capabilities have not yet completed end-to-end V100 regression — see [`docs/v100-profile.md`](docs/v100-profile.md) for item-by-item status.
+- The engine does not support ComfyUI `asym_w4a8_int8` 4-bit codebook checkpoints or the FP8 AdaLN projection in the E-drive Singularity v2 FP8 checkpoint; use the hybrid FP8 / INT8 checkpoints from the two presets above.
+
 ## UI Preview
 
 ![Tela Desktop job queue page: completed jobs, run info, and video artifact preview](docs/preview.png)
